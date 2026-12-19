@@ -25,8 +25,8 @@ const firebaseConfig = {
 };
 const initialAuthToken = null;
 const API_KEY = import.meta.env.VITE_GEMINI_API_KEY || '';
-const API_URL = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${API_KEY}`;
-const IMAGE_URL = `https://generativelanguage.googleapis.com/v1beta/models/imagen-4.0-generate-001:predict?key=${API_KEY}`;
+const API_URL = `https://generativelanguage.googleapis.com/v1beta/models/gemini-3.8-flash:generateContent?key=${API_KEY}`;
+const IMAGE_URL = `https://generativelanguage.googleapis.com/v1beta/models/gemini-3.1-flash-image:generateContent?key=${API_KEY}`;
 
 // Firebase Services
 let app, db, auth;
@@ -189,12 +189,15 @@ const generateLessonImage = async (promptText) => {
     const response = await fetch(IMAGE_URL, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ instances: [{ prompt: promptText }], parameters: { sampleCount: 1 } })
+        body: JSON.stringify({ contents: [{ parts: [{ text: promptText }] }], generationConfig: { responseModalities: ['TEXT', 'IMAGE'] } })
     });
     if (!response.ok) throw new Error(`Image HTTP ${response.status}`);
     const data = await response.json();
-    const b64 = data.predictions?.[0]?.bytesBase64Encoded;
-    return b64 ? await resizeImage(`data:image/png;base64,${b64}`) : null;
+    const imgPart = data.candidates?.[0]?.content?.parts?.find(p => (p.inlineData || p.inline_data));
+    const inline = imgPart?.inlineData || imgPart?.inline_data;
+    const b64 = inline?.data;
+    const mime = inline?.mimeType || inline?.mime_type || 'image/png';
+    return b64 ? await resizeImage(`data:${mime};base64,${b64}`) : null;
 };
 
 // Fireworks (canvas-confetti is loaded the first time it is needed)
