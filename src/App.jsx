@@ -24,9 +24,10 @@ const firebaseConfig = {
     appId: import.meta.env.VITE_FIREBASE_APP_ID,
 };
 const initialAuthToken = null;
-const API_KEY = import.meta.env.VITE_GEMINI_API_KEY || '';
-const API_URL = `https://generativelanguage.googleapis.com/v1beta/models/gemini-3.8-flash:generateContent?key=${API_KEY}`;
-const IMAGE_URL = `https://generativelanguage.googleapis.com/v1beta/models/gemini-3.1-flash-image:generateContent?key=${API_KEY}`;
+const API_KEY = (import.meta.env.VITE_GEMINI_API_KEY || '').trim();
+const GEMINI_HEADERS = { 'Content-Type': 'application/json', 'x-goog-api-key': API_KEY };
+const API_URL = `https://generativelanguage.googleapis.com/v1beta/models/gemini-3.8-flash:generateContent`;
+const IMAGE_URL = `https://generativelanguage.googleapis.com/v1beta/models/gemini-3.1-flash-image:generateContent`;
 
 // Firebase Services
 let app, db, auth;
@@ -63,7 +64,7 @@ const generateContent = async (prompt, systemInstruction, responseSchema) => {
         try {
             const response = await fetch(API_URL, {
                 method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
+                headers: GEMINI_HEADERS,
                 body: JSON.stringify(payload)
             });
             if (!response.ok) throw new Error(`HTTP error! status: ${response.status}`);
@@ -188,7 +189,7 @@ const resizeImage = (base64Str) => new Promise((resolve) => {
 const generateLessonImage = async (promptText) => {
     const response = await fetch(IMAGE_URL, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: GEMINI_HEADERS,
         body: JSON.stringify({ contents: [{ parts: [{ text: promptText }] }], generationConfig: { responseModalities: ['TEXT', 'IMAGE'] } })
     });
     if (!response.ok) throw new Error(`Image HTTP ${response.status}`);
