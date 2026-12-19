@@ -22,7 +22,7 @@ jobs:
         with:
           node-version: 20
       - run: npm install
-              - name: Check secrets
+      - name: Check secrets
         env:
           VITE_GEMINI_API_KEY: ${{ secrets.VITE_GEMINI_API_KEY }}
           VITE_APP_ID: ${{ secrets.VITE_APP_ID }}
