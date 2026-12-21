@@ -2,7 +2,7 @@ import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react'
 import { initializeApp } from 'firebase/app';
 import { getAuth, signInAnonymously, signInWithCustomToken, onAuthStateChanged } from 'firebase/auth';
 import { getFirestore, collection, doc, setDoc, deleteDoc, updateDoc, arrayUnion, arrayRemove, onSnapshot, query, orderBy, serverTimestamp, addDoc, getDocs, runTransaction } from 'firebase/firestore';
-import { BookOpen, User, Users, Trash2, Edit2, Zap, Eye, EyeOff, RotateCw, Upload, Download, FileText, CheckCircle, MessageCircle, Send, CornerDownRight, ThumbsUp, X, Bell, ExternalLink, Music, Image as ImageIcon, Video, Info, Copy, Check, Trophy, Play, HelpCircle } from 'lucide-react';
+import { BookOpen, User, Users, Trash2, Edit2, Zap, Eye, EyeOff, RotateCw, Upload, Download, FileText, CheckCircle, MessageCircle, Send, CornerDownRight, ThumbsUp, X, Bell, ExternalLink, Music, Image as ImageIcon, Video, Info, Copy, Check, Trophy, Play, HelpCircle, ChevronUp, ChevronDown, ChevronLeft, ChevronRight, Folder, ArrowLeft } from 'lucide-react';
 
 // ====================================================================
 // Language Lesson + Quiz App (merged)
@@ -42,6 +42,9 @@ const LANGS = {
 const lessonsCol = () => collection(db, 'artifacts', appId, 'public', 'data', 'lessons');
 const scoresCol = () => collection(db, 'artifacts', appId, 'public', 'data', 'scores');
 const announcementsCol = () => collection(db, 'artifacts', appId, 'public', 'data', 'announcements');
+const coursesCol = () => collection(db, 'artifacts', appId, 'public', 'data', 'courses');
+const courseRef = (id) => doc(db, 'artifacts', appId, 'public', 'data', 'courses', id);
+const GENERAL = 'general';   // lessons without a course live here
 const userQuizCol = (uid) => collection(db, 'artifacts', appId, 'users', uid, 'lesson_progress');
 
 const safeGet = (k) => { try { return localStorage.getItem(k) || ''; } catch (e) { return ''; } };
@@ -1086,6 +1089,42 @@ const QAList = ({ lessonId, isTeacher, isLoading, userId, userName, translationT
 // Main App Component
 // ====================================================================
 
+// Teacher: reorder a lesson and move it to another course
+const LessonOrganizer = ({ idx, total, canReorder, courseId, courseList, onMove, onChangeCourse }) => (
+    <div className="flex flex-wrap items-center gap-2 mb-1 px-1 text-xs text-gray-400">
+        {canReorder && (
+            <>
+                <button type="button" onClick={() => onMove(-1)} disabled={idx === 0} className="p-1 rounded bg-gray-700 hover:bg-gray-600 disabled:opacity-30" title="Move up"><ChevronUp className="w-4 h-4" /></button>
+                <button type="button" onClick={() => onMove(1)} disabled={idx === total - 1} className="p-1 rounded bg-gray-700 hover:bg-gray-600 disabled:opacity-30" title="Move down"><ChevronDown className="w-4 h-4" /></button>
+            </>
+        )}
+        <span>Course:</span>
+        <select value={courseId} onChange={e => onChangeCourse(e.target.value)} className="bg-gray-900 border border-gray-600 rounded px-2 py-1 text-gray-200 text-xs font-burmese">
+            {courseList.map(c => <option key={c.id} value={c.id}>{c.title}</option>)}
+        </select>
+    </div>
+);
+
+// Student: the list of courses to choose from
+const CourseGrid = ({ courses, countFor, doneFor, onOpen }) => (
+    <div className="grid sm:grid-cols-2 gap-4">
+        {courses.map(c => {
+            const total = countFor(c.id), done = doneFor(c.id);
+            const pct = total ? Math.round((done / total) * 100) : 0;
+            return (
+                <button key={c.id} onClick={() => onOpen(c.id)} className="text-left bg-gray-800 hover:bg-gray-700 border border-gray-700 hover:border-purple-500 rounded-xl p-5 shadow-lg transition">
+                    <div className="flex items-center gap-3 mb-3">
+                        <div className="p-2 bg-purple-600/30 rounded-lg shrink-0"><Folder className="w-6 h-6 text-purple-300" /></div>
+                        <h3 className="text-xl font-bold text-purple-200 font-burmese break-words">{c.title}</h3>
+                    </div>
+                    <div className="text-sm text-gray-400 mb-2">{total} lesson(s) · {done} read</div>
+                    <div className="h-2 bg-gray-700 rounded-full overflow-hidden"><div className="h-full bg-green-500" style={{ width: pct + '%' }} /></div>
+                </button>
+            );
+        })}
+    </div>
+);
+
 const App = () => {
     const [isAuthReady, setIsAuthReady] = useState(false);
     const [userId, setUserId] = useState(null);
@@ -1115,6 +1154,13 @@ const App = () => {
     const [gift, setGift] = useState(false);
     const [floatNote, setFloatNote] = useState(null);
     const [deleteTarget, setDeleteTarget] = useState(null);
+
+    // Courses (lesson groups)
+    const [courses, setCourses] = useState([]);
+    const [newCourseTitle, setNewCourseTitle] = useState('');
+    const [teacherCourseId, setTeacherCourseId] = useState('all');   // which course the teacher is working in
+    const [lessonCourseId, setLessonCourseId] = useState(GENERAL);   // course for the lesson being written
+    const [selectedCourseId, setSelectedCourseId] = useState(null);  // course the student opened
     const lastAnnouncementId = useRef(null);
     const currentRoleRef = useRef(currentRole);
     currentRoleRef.current = currentRole;
@@ -1168,6 +1214,11 @@ const App = () => {
             setLessons(snap.docs.map(d => ({ id: d.id, ...d.data() })).sort((a,b) => millis(a.timestamp) - millis(b.timestamp)));
         }));
 
+        // Fetch Courses
+        unsubs.push(onSnapshot(coursesCol(), (snap) => {
+            setCourses(snap.docs.map(d => ({ id: d.id, ...d.data() })));
+        }, () => {}));
+
         // Fetch Progress (hidden lessons)
         unsubs.push(onSnapshot(doc(db, 'artifacts', appId, 'users', userId, 'progress', 'hiddenLessons'), (snap) => {
             setProgress(snap.exists() ? snap.data() : {});
@@ -1206,6 +1257,25 @@ const App = () => {
     }, [isAuthReady, userId]);
 
     const isTeacher = userId && userId === teacherId;
+
+    // --- Courses: derived values ---
+    const courseIds = new Set(courses.map(c => c.id));
+    const courseOf = (l) => (l.courseId && courseIds.has(l.courseId)) ? l.courseId : GENERAL;
+    const sortedCourses = [...courses].sort((a, b) => (a.order || 0) - (b.order || 0));
+    const generalCount = lessons.filter(l => courseOf(l) === GENERAL).length;
+    const courseList = [...sortedCourses, ...((generalCount > 0 || sortedCourses.length === 0) ? [{ id: GENERAL, title: 'General · အထွေထွေ', virtual: true }] : [])];
+    const countFor = (id) => lessons.filter(l => courseOf(l) === id).length;
+    const doneFor = (id) => lessons.filter(l => courseOf(l) === id && l.completedBy && l.completedBy.includes(userId)).length;
+    const courseTitleOf = (id) => (courseList.find(c => c.id === id) || {}).title || '';
+    // teacher side
+    const tCourse = (teacherCourseId === 'all' || courseList.some(c => c.id === teacherCourseId)) ? teacherCourseId : 'all';
+    const teacherLessons = tCourse === 'all' ? lessons : lessons.filter(l => courseOf(l) === tCourse);
+    const selCourse = courses.find(c => c.id === tCourse);
+    const eCourse = courseList.some(c => c.id === lessonCourseId) ? lessonCourseId : (courseList[0] ? courseList[0].id : GENERAL);
+    // student side
+    const studentCourses = courseList.filter(c => !c.hidden);
+    const sCourseId = studentCourses.some(c => c.id === selectedCourseId) ? selectedCourseId : (studentCourses.length === 1 ? studentCourses[0].id : null);
+    const studentLessons = sCourseId ? lessons.filter(l => courseOf(l) === sCourseId) : [];
 
     // Show the student as "online" on the leaderboard
     useEffect(() => {
@@ -1313,6 +1383,7 @@ const App = () => {
                     burmeseContent: lessonsToSave[i].content,
                     timestamp: new Date(base + i * 1000), // keeps the original order
                     userId,
+                    courseId: eCourse === GENERAL ? null : eCourse,
                     translations: null,
                     quizzes: null,
                     completedBy: []
@@ -1336,12 +1407,13 @@ const App = () => {
             const data = {
                 title: newLessonTitle.trim(),
                 burmeseContent: newLessonContent.trim(),
-                timestamp: serverTimestamp(),
                 userId,
+                courseId: eCourse === GENERAL ? null : eCourse,
                 translations: null,
                 quizzes: null,
                 completedBy: editingLesson ? (editingLesson.completedBy || []) : []
             };
+            if (!editingLesson) data.timestamp = serverTimestamp();
             const ref = editingLesson
                 ? doc(db, 'artifacts', appId, 'public', 'data', 'lessons', editingLesson.id)
                 : doc(collection(db, 'artifacts', appId, 'public', 'data', 'lessons'));
@@ -1354,6 +1426,79 @@ const App = () => {
     };
 
     const lessonRef = (id) => doc(db, 'artifacts', appId, 'public', 'data', 'lessons', id);
+
+    // --- Course handlers (teacher) ---
+    const handleAddCourse = async () => {
+        const title = newCourseTitle.trim();
+        if (!title) return showMessage("Type a course title first.");
+        try {
+            const maxOrder = courses.reduce((m, c) => Math.max(m, c.order || 0), 0);
+            const ref = await addDoc(coursesCol(), { title, order: maxOrder + 1, hidden: false, createdAt: serverTimestamp() });
+            setNewCourseTitle('');
+            setTeacherCourseId(ref.id);
+            setLessonCourseId(ref.id);
+            showMessage("Course added.");
+        } catch (e) { showMessage("Error: " + e.message); }
+    };
+
+    const handleRenameCourse = async (c) => {
+        const t = window.prompt("Course title", c.title);
+        if (t === null || !t.trim()) return;
+        try { await updateDoc(courseRef(c.id), { title: t.trim() }); }
+        catch (e) { showMessage("Error: " + e.message); }
+    };
+
+    const handleToggleCourseHidden = async (c) => {
+        try {
+            await updateDoc(courseRef(c.id), { hidden: !c.hidden });
+            showMessage(c.hidden ? "Course is now visible to students." : "Course is hidden from students.");
+        } catch (e) { showMessage("Error: " + e.message); }
+    };
+
+    const handleDeleteCourse = async (c) => {
+        const inside = lessons.filter(l => l.courseId === c.id);
+        if (!window.confirm(`Delete the course "${c.title}"?\n${inside.length} lesson(s) are NOT deleted. They move to "General".`)) return;
+        try {
+            await Promise.all(inside.map(l => updateDoc(lessonRef(l.id), { courseId: null })));
+            await deleteDoc(courseRef(c.id));
+            setTeacherCourseId('all');
+            showMessage("Course deleted.");
+        } catch (e) { showMessage("Error: " + e.message); }
+    };
+
+    const handleMoveCourse = async (c, dir) => {
+        const arr = [...sortedCourses];
+        const i = arr.findIndex(x => x.id === c.id), j = i + dir;
+        if (i < 0 || j < 0 || j >= arr.length) return;
+        [arr[i], arr[j]] = [arr[j], arr[i]];
+        try { await Promise.all(arr.map((x, k) => x.order === k + 1 ? null : updateDoc(courseRef(x.id), { order: k + 1 }))); }
+        catch (e) { showMessage("Error: " + e.message); }
+    };
+
+    // Move a lesson up/down inside the list the teacher sees (swaps the two dates)
+    const handleMoveLesson = async (list, idx, dir) => {
+        const j = idx + dir;
+        if (j < 0 || j >= list.length) return;
+        const a = list[idx], b = list[j];
+        let newA = b.timestamp, newB = a.timestamp;
+        if (millis(a.timestamp) === millis(b.timestamp)) {   // same date: nudge a by 1 ms
+            newA = new Date(millis(b.timestamp) + dir);
+            newB = b.timestamp;
+        }
+        try {
+            await Promise.all([
+                updateDoc(lessonRef(a.id), { timestamp: newA }),
+                updateDoc(lessonRef(b.id), { timestamp: newB })
+            ]);
+        } catch (e) { showMessage("Error: " + e.message); }
+    };
+
+    const handleChangeLessonCourse = async (l, courseId) => {
+        try {
+            await updateDoc(lessonRef(l.id), { courseId: courseId === GENERAL ? null : courseId });
+            showMessage("Lesson moved to \"" + courseTitleOf(courseId) + "\".");
+        } catch (e) { showMessage("Error: " + e.message); }
+    };
 
     const handleTranslate = async (lesson) => {
         setIsLoading(true);
@@ -1473,6 +1618,7 @@ const App = () => {
 
     const handleEdit = (l) => {
         setEditingLesson(l);
+        setLessonCourseId(courseOf(l));
         setNewLessonTitle(l.title);
         setNewLessonContent(l.burmeseContent);
     };
@@ -1511,6 +1657,7 @@ const App = () => {
                     imageUrl: lesson.imageUrl || null,
                     completedBy: lesson.completedBy || [],
                     timestamp: millis(lesson.timestamp) || null,
+                    courseTitle: courseOf(lesson) === GENERAL ? null : courseTitleOf(courseOf(lesson)),
                     questions: questions
                 };
             }));
@@ -1548,6 +1695,18 @@ const App = () => {
                 showMessage("Importing lessons and Q&A...");
                 const lessonsColRef = collection(db, 'artifacts', appId, 'public', 'data', 'lessons');
 
+                // Courses: reuse a course with the same title, or create it
+                const titleToId = {};
+                courses.forEach(c => { titleToId[c.title] = c.id; });
+                let nextOrder = courses.reduce((m, c) => Math.max(m, c.order || 0), 0) + 1;
+                const ensureCourse = async (title) => {
+                    if (!title) return null;
+                    if (titleToId[title]) return titleToId[title];
+                    const ref = await addDoc(coursesCol(), { title, order: nextOrder++, hidden: false, createdAt: serverTimestamp() });
+                    titleToId[title] = ref.id;
+                    return ref.id;
+                };
+
                 for (const item of importedData) {
                     if (item.title && item.burmeseContent) {
                         const lessonData = {
@@ -1557,6 +1716,7 @@ const App = () => {
                             quizzes: item.quizzes || null,
                             completedBy: item.completedBy || [],
                             timestamp: item.timestamp ? new Date(item.timestamp) : serverTimestamp(),
+                            courseId: await ensureCourse(item.courseTitle),
                             userId: userId
                         };
                         if (item.imageUrl) lessonData.imageUrl = item.imageUrl;
@@ -1691,6 +1851,35 @@ const App = () => {
                             </button>
                         </div>
 
+                        {/* Courses (lesson groups) */}
+                        <div className="bg-gray-800 p-6 rounded-xl shadow-xl border border-amber-700">
+                            <h3 className="text-xl font-bold mb-1 text-amber-300">Courses · သင်ခန်းစာခေါင်းစဉ်များ</h3>
+                            <p className="text-sm text-gray-400 mb-3">Add as many course titles as you like. Pick a course to work in it: new lessons are saved there, and you can reorder or move lessons. Students choose a course first.</p>
+                            <div className="flex gap-2 mb-4">
+                                <input value={newCourseTitle} onChange={e => setNewCourseTitle(e.target.value)} onKeyDown={e => e.key === 'Enter' && handleAddCourse()} placeholder="New course title..." className="flex-1 p-3 bg-gray-900 border border-gray-600 rounded text-white focus:border-amber-500 focus:outline-none" />
+                                <button type="button" onClick={handleAddCourse} className="px-5 bg-amber-600 hover:bg-amber-700 rounded font-bold transition">Add</button>
+                            </div>
+                            <div className="flex flex-wrap gap-2">
+                                <button type="button" onClick={() => setTeacherCourseId('all')} className={`px-3 py-2 rounded text-sm font-medium transition ${tCourse === 'all' ? 'bg-amber-600 shadow-md' : 'bg-gray-700 hover:bg-gray-600 text-gray-300'}`}>All ({lessons.length})</button>
+                                {courseList.map(c => (
+                                    <button type="button" key={c.id} onClick={() => { setTeacherCourseId(c.id); setLessonCourseId(c.id); }} className={`px-3 py-2 rounded text-sm font-medium transition font-burmese flex items-center gap-1 ${tCourse === c.id ? 'bg-amber-600 shadow-md' : 'bg-gray-700 hover:bg-gray-600 text-gray-300'}`}>
+                                        {c.hidden && <EyeOff className="w-3 h-3" />}
+                                        {c.title} ({countFor(c.id)})
+                                    </button>
+                                ))}
+                            </div>
+                            {selCourse && (
+                                <div className="mt-4 pt-3 border-t border-gray-700 flex flex-wrap items-center gap-2 text-sm">
+                                    <span className="text-gray-400 font-burmese mr-1">{selCourse.title}:</span>
+                                    <button type="button" onClick={() => handleMoveCourse(selCourse, -1)} className="p-2 bg-gray-700 hover:bg-gray-600 rounded" title="Move left"><ChevronLeft className="w-4 h-4" /></button>
+                                    <button type="button" onClick={() => handleMoveCourse(selCourse, 1)} className="p-2 bg-gray-700 hover:bg-gray-600 rounded" title="Move right"><ChevronRight className="w-4 h-4" /></button>
+                                    <button type="button" onClick={() => handleRenameCourse(selCourse)} className="px-3 py-2 bg-yellow-600 hover:bg-yellow-700 rounded flex items-center"><Edit2 className="w-4 h-4 mr-1" /> Rename</button>
+                                    <button type="button" onClick={() => handleToggleCourseHidden(selCourse)} className="px-3 py-2 bg-gray-600 hover:bg-gray-500 rounded flex items-center">{selCourse.hidden ? <Eye className="w-4 h-4 mr-1" /> : <EyeOff className="w-4 h-4 mr-1" />}{selCourse.hidden ? 'Show to students' : 'Hide from students'}</button>
+                                    <button type="button" onClick={() => handleDeleteCourse(selCourse)} className="px-3 py-2 bg-red-600 hover:bg-red-700 rounded flex items-center"><Trash2 className="w-4 h-4 mr-1" /> Delete</button>
+                                </div>
+                            )}
+                        </div>
+
                         {/* AI explainer (source text is NOT saved) */}
                         <div className="bg-gray-800 p-6 rounded-xl shadow-xl border border-indigo-700">
                             <h3 className="text-xl font-bold mb-2 text-indigo-300">AI Explain (Burmese)</h3>
@@ -1707,6 +1896,12 @@ const App = () => {
                             <h3 className="text-xl font-bold mb-4 text-teal-300">{editingLesson ? 'Edit Lesson' : 'Create New Lesson'}</h3>
                             <form onSubmit={handleSaveLesson} className="space-y-4">
                                 <input value={newLessonTitle} onChange={e => setNewLessonTitle(e.target.value)} placeholder="Lesson Title (Burmese)" className="w-full p-3 bg-gray-900 border border-gray-600 rounded text-white focus:border-teal-500 focus:outline-none" disabled={isLoading}/>
+                                <div className="flex items-center gap-2 text-sm text-gray-300">
+                                    <span>Save into course:</span>
+                                    <select value={eCourse} onChange={e => setLessonCourseId(e.target.value)} className="flex-1 p-2 bg-gray-900 border border-gray-600 rounded text-white font-burmese">
+                                        {courseList.map(c => <option key={c.id} value={c.id}>{c.title}</option>)}
+                                    </select>
+                                </div>
                                 <textarea ref={contentAreaRef} onDoubleClick={handleContentDoubleClick} value={newLessonContent} onChange={e => setNewLessonContent(e.target.value)} placeholder="Lesson Content (Burmese) - double-click anywhere to insert <h3></h3> (heading / split point). Or paste many lessons: <h3>Title 1</h3> text... <h3>Title 2</h3> text..." rows="14" className="w-full p-3 bg-gray-900 border border-gray-600 rounded text-white focus:border-teal-500 focus:outline-none" disabled={isLoading}/>
                                 <FormattingHelp />
                                 <div className="flex gap-2">
@@ -1723,9 +1918,19 @@ const App = () => {
 
                         {/* List */}
                         <div className="space-y-4">
-                            {lessons.map(l => (
+                            {teacherLessons.length === 0 && <p className="text-center text-gray-500 py-6">No lessons in this course yet.</p>}
+                            {teacherLessons.map((l, idx) => (
+                                <div key={l.id}>
+                                <LessonOrganizer
+                                    idx={idx}
+                                    total={teacherLessons.length}
+                                    canReorder={tCourse !== 'all'}
+                                    courseId={courseOf(l)}
+                                    courseList={courseList}
+                                    onMove={(dir) => handleMoveLesson(teacherLessons, idx, dir)}
+                                    onChangeCourse={(cid) => handleChangeLessonCourse(l, cid)}
+                                />
                                 <TeacherLessonItem
-                                    key={l.id}
                                     lesson={l}
                                     onEdit={handleEdit}
                                     onTranslate={handleTranslate}
@@ -1737,6 +1942,7 @@ const App = () => {
                                     userId={userId}
                                     showMessage={showMessage}
                                 />
+                                </div>
                             ))}
                         </div>
                     </div>
@@ -1763,8 +1969,20 @@ const App = () => {
 
                         <Leaderboard scores={scores} userId={userId} />
 
+                        {sCourseId === null ? (
+                            studentCourses.length === 0
+                                ? <p className="text-center text-gray-500 py-10">No courses yet.</p>
+                                : <CourseGrid courses={studentCourses} countFor={countFor} doneFor={doneFor} onOpen={setSelectedCourseId} />
+                        ) : (<>
+                        <div className="flex items-center gap-3 flex-wrap">
+                            {studentCourses.length > 1 && (
+                                <button onClick={() => setSelectedCourseId(null)} className="px-3 py-2 bg-gray-800 hover:bg-gray-700 border border-gray-600 rounded-lg flex items-center text-sm transition"><ArrowLeft className="w-4 h-4 mr-1" /> Courses</button>
+                            )}
+                            <h2 className="text-xl font-bold text-purple-300 font-burmese break-words">{courseTitleOf(sCourseId)}</h2>
+                        </div>
+                        {studentLessons.length === 0 && <p className="text-center text-gray-500 py-6">No lessons in this course yet.</p>}
                         {/* Active and Hidden Lessons Rendered inline to maintain original order */}
-                        {lessons.map(l => {
+                        {studentLessons.map(l => {
                             const isHidden = progress[l.id]?.isHidden;
 
                             if (isHidden) {
@@ -1796,6 +2014,7 @@ const App = () => {
                                 />
                             );
                         })}
+                        </>)}
                     </div>
                 )}
             </div>
