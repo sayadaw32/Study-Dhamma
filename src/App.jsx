@@ -225,6 +225,33 @@ const fireworks = async () => {
     }, 250);
 };
 
+// --- Helper: turn HTML written by the teacher into plain rich text for students ---
+// <b>/<strong> -> **bold**, <i>/<em> -> *italic*, <mark> -> ==highlight==, headings -> bold line,
+// <br>/<p>/<li> -> line breaks, every other tag is removed, so no HTML symbols are ever shown.
+const htmlToRich = (input) => {
+    if (!input) return '';
+    let t = String(input).replace(/\r/g, '');
+    if (!/<[a-z\/!][^>]*>|&[a-z#0-9]+;/i.test(t)) return t;   // nothing to convert
+    const noTags = (x) => x.replace(/<[^>]+>/g, '');
+    const wrapLines = (mark, inner) => noTags(inner).split('\n').map(line => line.trim() ? mark + line.trim() + mark : line).join('\n');
+    t = t.replace(/<h[1-6][^>]*>([\s\S]*?)<\/h[1-6]>/gi, (m, inner) => {
+        const x = noTags(inner).replace(/\s+/g, ' ').trim();
+        return x ? '\n**' + x + '**\n' : '\n';
+    });
+    t = t.replace(/<(?:b|strong)\b[^>]*>([\s\S]*?)<\/(?:b|strong)>/gi, (m, inner) => wrapLines('**', inner));
+    t = t.replace(/<(?:i|em)\b[^>]*>([\s\S]*?)<\/(?:i|em)>/gi, (m, inner) => wrapLines('*', inner));
+    t = t.replace(/<mark\b[^>]*>([\s\S]*?)<\/mark>/gi, (m, inner) => wrapLines('==', inner));
+    t = t.replace(/<br\s*\/?>/gi, '\n')
+         .replace(/<\/(?:p|div|ul|ol|tr|blockquote)>/gi, '\n')
+         .replace(/<li\b[^>]*>/gi, '- ')
+         .replace(/<\/li>/gi, '\n');
+    t = noTags(t);
+    t = t.replace(/&nbsp;/gi, ' ').replace(/&lt;/gi, '<').replace(/&gt;/gi, '>').replace(/&quot;/gi, '"').replace(/&#39;|&apos;/gi, "'")
+         .replace(/&#(\d+);/g, (m, n) => { try { return String.fromCodePoint(Number(n)); } catch (e) { return m; } })
+         .replace(/&amp;/gi, '&');
+    return t.replace(/[ \t]+\n/g, '\n').replace(/\n{3,}/g, '\n\n').trim();
+};
+
 // --- Helper: RichContentRenderer ---
 const RichContentRenderer = ({ text }) => {
     if (!text) return null;
@@ -608,7 +635,7 @@ const TeacherLessonItem = ({ lesson, onEdit, onTranslate, onDelete, onMakeQuiz, 
                     >
                         {showContent ? <EyeOff className="w-4 h-4 text-white" /> : <Eye className="w-4 h-4 text-white" />}
                     </button>
-                    <button onClick={() => onTranslate(lesson)} className="p-2 bg-blue-600 rounded hover:bg-blue-700 transition" title="Translate (also makes the cover picture)" disabled={isLoading}><Zap className="w-4 h-4 text-white" /></button>
+                    <button onClick={() => onTranslate(lesson)} className="p-2 bg-blue-600 rounded hover:bg-blue-700 transition" title="Translate this lesson + the next 5 below it (also makes cover pictures)" disabled={isLoading}><Zap className="w-4 h-4 text-white" /></button>
                     <button onClick={() => onMakeQuiz(lesson)} className="p-2 bg-pink-600 rounded hover:bg-pink-700 transition" title="Make the quizzes in all three languages now (otherwise made when the first student presses Quiz)" disabled={isLoading}><HelpCircle className="w-4 h-4 text-white" /></button>
                     <button onClick={() => onMakeImage(lesson)} className="p-2 bg-indigo-600 rounded hover:bg-indigo-700 transition" title="Make cover picture again" disabled={isLoading}><ImageIcon className="w-4 h-4 text-white" /></button>
                     <button onClick={() => onEdit(lesson)} className="p-2 bg-yellow-600 rounded hover:bg-yellow-700 transition" title="Edit" disabled={isLoading}><Edit2 className="w-4 h-4 text-white" /></button>
@@ -662,7 +689,7 @@ const StudentLessonItem = ({ lesson, progress, quizDone, quizBusy, translationTa
 
     const text = getLessonText(lesson, translationTarget);
     const isTranslated = translationTarget === 'Burmese' ? true : !!text.content;
-    const title = isTranslated ? text.title : lesson.title;
+    const title = htmlToRich(isTranslated ? text.title : lesson.title).replace(/\*+/g, '');
 
     let contentToShow = "Translation pending...";
     let comparisonContent = null;
@@ -670,9 +697,9 @@ const StudentLessonItem = ({ lesson, progress, quizDone, quizBusy, translationTa
     let isInteractive = false;
 
     if (isTranslated) {
-        contentToShow = text.content;
+        contentToShow = htmlToRich(text.content);
         if (translationTarget === 'Vietnamese') {
-            comparisonContent = lesson.translations?.english;
+            comparisonContent = htmlToRich(lesson.translations?.english);
             comparisonLabel = "(English)";
             isInteractive = true;
         }
@@ -1090,7 +1117,7 @@ const QAList = ({ lessonId, isTeacher, isLoading, userId, userName, translationT
 // ====================================================================
 
 // Teacher: reorder a lesson and move it to another course
-const LessonOrganizer = ({ idx, total, canReorder, courseId, courseList, onMove, onChangeCourse }) => (
+const LessonOrganizer = ({ idx, total, canReorder, showCourseSelect, courseId, courseList, onMove, onChangeCourse }) => (
     <div className="flex flex-wrap items-center gap-2 mb-1 px-1 text-xs text-gray-400">
         {canReorder && (
             <>
@@ -1098,10 +1125,14 @@ const LessonOrganizer = ({ idx, total, canReorder, courseId, courseList, onMove,
                 <button type="button" onClick={() => onMove(1)} disabled={idx === total - 1} className="p-1 rounded bg-gray-700 hover:bg-gray-600 disabled:opacity-30" title="Move down"><ChevronDown className="w-4 h-4" /></button>
             </>
         )}
-        <span>Course:</span>
-        <select value={courseId} onChange={e => onChangeCourse(e.target.value)} className="bg-gray-900 border border-gray-600 rounded px-2 py-1 text-gray-200 text-xs font-burmese">
-            {courseList.map(c => <option key={c.id} value={c.id}>{c.title}</option>)}
-        </select>
+        {showCourseSelect && (
+            <>
+                <span>Course:</span>
+                <select value={courseId} onChange={e => onChangeCourse(e.target.value)} className="bg-gray-900 border border-gray-600 rounded px-2 py-1 text-gray-200 text-xs font-burmese">
+                    {courseList.map(c => <option key={c.id} value={c.id}>{c.title}</option>)}
+                </select>
+            </>
+        )}
     </div>
 );
 
@@ -1271,7 +1302,7 @@ const App = () => {
     const tCourse = (teacherCourseId === 'all' || courseList.some(c => c.id === teacherCourseId)) ? teacherCourseId : 'all';
     const teacherLessons = tCourse === 'all' ? lessons : lessons.filter(l => courseOf(l) === tCourse);
     const selCourse = courses.find(c => c.id === tCourse);
-    const eCourse = courseList.some(c => c.id === lessonCourseId) ? lessonCourseId : (courseList[0] ? courseList[0].id : GENERAL);
+    const eCourse = tCourse !== 'all' ? tCourse : (courseList.some(c => c.id === lessonCourseId) ? lessonCourseId : (courseList[0] ? courseList[0].id : GENERAL));
     // student side
     const studentCourses = courseList.filter(c => !c.hidden);
     const sCourseId = studentCourses.some(c => c.id === selectedCourseId) ? selectedCourseId : (studentCourses.length === 1 ? studentCourses[0].id : null);
@@ -1500,23 +1531,41 @@ const App = () => {
         } catch (e) { showMessage("Error: " + e.message); }
     };
 
+    // Translate one lesson (+ cover picture)
+    const translateOne = async (lesson) => {
+        const res = await translateLesson(lesson.title, lesson.burmeseContent);
+        // New translation -> old quizzes no longer match
+        await setDoc(lessonRef(lesson.id), { translations: res, quizzes: null }, { merge: true });
+        // Cover picture (optional: a failure here does not matter)
+        if (!lesson.imageUrl) {
+            try {
+                const img = await generateLessonImage(`A beautiful, elegant, and colorful children's book illustration for a lesson about: ${res.englishTitle || lesson.title}. No text.`);
+                if (img) await setDoc(lessonRef(lesson.id), { imageUrl: img }, { merge: true });
+            } catch (imgError) { console.log("Cover picture skipped:", imgError); }
+        }
+    };
+
+    const isTranslatedLesson = (l) => !!(l.translations && (l.translations.english || l.translations.vietnamese));
+
+    // The pressed lesson, then the next 5 lessons below it in the same course (one after another).
+    // Lessons that are already translated are skipped.
     const handleTranslate = async (lesson) => {
+        const sameCourse = lessons.filter(l => courseOf(l) === courseOf(lesson));
+        const idx = sameCourse.findIndex(l => l.id === lesson.id);
+        const following = sameCourse.slice(idx + 1, idx + 6).filter(l => !isTranslatedLesson(l));
+        const queue = [lesson, ...following];
         setIsLoading(true);
-        showMessage("Translating...");
+        let done = 0;
         try {
-            const res = await translateLesson(lesson.title, lesson.burmeseContent);
-            // New translation -> old quizzes no longer match
-            await setDoc(lessonRef(lesson.id), { translations: res, quizzes: null }, { merge: true });
-            showMessage("Translation complete.");
-            // Cover picture (optional: a failure here does not matter)
-            if (!lesson.imageUrl) {
-                try {
-                    const img = await generateLessonImage(`A beautiful, elegant, and colorful children's book illustration for a lesson about: ${res.englishTitle || lesson.title}. No text.`);
-                    if (img) await setDoc(lessonRef(lesson.id), { imageUrl: img }, { merge: true });
-                } catch (imgError) { console.log("Cover picture skipped:", imgError); }
+            for (const item of queue) {
+                showMessage(`Translating ${done + 1}/${queue.length}: ${item.title}`, 30000);
+                await translateOne(item);
+                done++;
             }
-        } catch (e) { showMessage(e.message); }
-        finally { setIsLoading(false); }
+            showMessage(queue.length > 1 ? `Translation complete (${done} lessons).` : "Translation complete.");
+        } catch (e) {
+            showMessage("Error: " + e.message + (queue.length > 1 ? ` (${done}/${queue.length} lessons done)` : ''), 8000);
+        } finally { setIsLoading(false); }
     };
 
     const handleMakeImage = async (lesson) => {
@@ -1896,12 +1945,16 @@ const App = () => {
                             <h3 className="text-xl font-bold mb-4 text-teal-300">{editingLesson ? 'Edit Lesson' : 'Create New Lesson'}</h3>
                             <form onSubmit={handleSaveLesson} className="space-y-4">
                                 <input value={newLessonTitle} onChange={e => setNewLessonTitle(e.target.value)} placeholder="Lesson Title (Burmese)" className="w-full p-3 bg-gray-900 border border-gray-600 rounded text-white focus:border-teal-500 focus:outline-none" disabled={isLoading}/>
-                                <div className="flex items-center gap-2 text-sm text-gray-300">
-                                    <span>Save into course:</span>
-                                    <select value={eCourse} onChange={e => setLessonCourseId(e.target.value)} className="flex-1 p-2 bg-gray-900 border border-gray-600 rounded text-white font-burmese">
-                                        {courseList.map(c => <option key={c.id} value={c.id}>{c.title}</option>)}
-                                    </select>
-                                </div>
+                                {tCourse === 'all' ? (
+                                    <div className="flex items-center gap-2 text-sm text-gray-300">
+                                        <span>Save into course:</span>
+                                        <select value={eCourse} onChange={e => setLessonCourseId(e.target.value)} className="flex-1 p-2 bg-gray-900 border border-gray-600 rounded text-white font-burmese">
+                                            {courseList.map(c => <option key={c.id} value={c.id}>{c.title}</option>)}
+                                        </select>
+                                    </div>
+                                ) : (
+                                    <div className="text-sm text-gray-400">Saving into: <span className="text-amber-300 font-bold font-burmese">{courseTitleOf(eCourse)}</span></div>
+                                )}
                                 <textarea ref={contentAreaRef} onDoubleClick={handleContentDoubleClick} value={newLessonContent} onChange={e => setNewLessonContent(e.target.value)} placeholder="Lesson Content (Burmese) - double-click anywhere to insert <h3></h3> (heading / split point). Or paste many lessons: <h3>Title 1</h3> text... <h3>Title 2</h3> text..." rows="14" className="w-full p-3 bg-gray-900 border border-gray-600 rounded text-white focus:border-teal-500 focus:outline-none" disabled={isLoading}/>
                                 <FormattingHelp />
                                 <div className="flex gap-2">
@@ -1925,6 +1978,7 @@ const App = () => {
                                     idx={idx}
                                     total={teacherLessons.length}
                                     canReorder={tCourse !== 'all'}
+                                    showCourseSelect={tCourse === 'all'}
                                     courseId={courseOf(l)}
                                     courseList={courseList}
                                     onMove={(dir) => handleMoveLesson(teacherLessons, idx, dir)}
